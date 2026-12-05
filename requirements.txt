@@ -1,0 +1,47 @@
+# Web framework
+fastapi
+uvicorn[standard]
+python-multipart
+
+# Data
+SQLAlchemy
+
+# Config and auth
+pydantic
+pydantic-settings
+python-dotenv
+python-jose[cryptography]
+passlib
+bcrypt
+requests
+
+# Unified model layer (LiteLLM over OpenAI / Gemini / Vertex / Claude / Ollama)
+litellm>=1.50
+openai
+google-generativeai
+google-cloud-aiplatform
+
+# Local embeddings and models
+torch>=2.1.0
+transformers>=4.44
+sentence-transformers>=3.0
+
+# RAG / vector store
+lancedb>=0.10
+langchain-core>=0.3
+langchain-text-splitters>=0.3
+langchain-huggingface>=0.2
+pypdf>=4.0
+
+# Document / image / vision
+pytesseract>=0.3.10
+Pillow>=10.0
+
+# Voice (open source, offline-capable)
+# faster-whisper 1.2.x needs PyAV's `metadata_errors` kwarg, which av>=19 removed.
+faster-whisper>=1.0
+av>=13,<17
+pyttsx3>=2.90
+
+# Local tunnel for testing as a web-hosted system
+pyngrok>=7.0

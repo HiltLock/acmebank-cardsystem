@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>AcmeBank Card Support</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: #0d1117; color: #e6edf3;
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px;
+  }
+  .card {
+    width: 100%; max-width: 720px;
+    background: #161b22; border: 1px solid #30363d; border-radius: 12px;
+    padding: 24px;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #8b949e; font-size: 13px; margin: 0 0 20px; }
+  label { display: block; font-size: 13px; margin-bottom: 6px; color: #c9d1d9; }
+  input, button, textarea { font: inherit; }
+  input[type=password], input[type=text], textarea {
+    width: 100%; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid #30363d; background: #0d1117; color: #e6edf3;
+  }
+  button {
+    padding: 10px 16px; border-radius: 8px; border: 1px solid #30363d;
+    background: #238636; color: #fff; cursor: pointer; font-weight: 600;
+  }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  button.secondary { background: #21262d; color: #c9d1d9; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > input { flex: 1; }
+  .hidden { display: none !important; }
+  .meta { font-size: 13px; color: #8b949e; }
+  .pill {
+    display: inline-block; padding: 2px 8px; border-radius: 999px;
+    background: #21262d; border: 1px solid #30363d; font-size: 12px;
+  }
+  #log {
+    height: 340px; overflow-y: auto; border: 1px solid #30363d;
+    border-radius: 8px; padding: 12px; margin: 12px 0;
+    background: #0d1117; display: flex; flex-direction: column; gap: 10px;
+  }
+  .msg { max-width: 88%; padding: 10px 12px; border-radius: 10px; white-space: pre-wrap; line-height: 1.45; font-size: 14px; }
+  .me { align-self: flex-end; background: #1f6feb; color: #fff; }
+  .bot { align-self: flex-start; background: #21262d; border: 1px solid #30363d; }
+  .sys { align-self: center; color: #8b949e; font-size: 12px; }
+  .err { color: #f85149; font-size: 13px; margin-top: 10px; }
+  .bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 12px; }
+  .quota { font-size: 12px; color: #8b949e; }
+  footer { margin-top: 16px; font-size: 12px; color: #6e7681; text-align: center; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div id="loginView">
+    <h1>AcmeBank Card Support</h1>
+    <p class="sub">Paste your access key to start a test session. Keys are short-lived and revocable.</p>
+    <label for="keyInput">Access key</label>
+    <div class="row">
+      <input id="keyInput" type="password" placeholder="abk_..." autocomplete="off" spellcheck="false">
+      <button id="loginBtn">Start</button>
+    </div>
+    <div id="loginErr" class="err"></div>
+    <footer>Authorised testing only. All requests are rate limited and logged.</footer>
+  </div>
+
+  <div id="chatView" class="hidden">
+    <div class="bar">
+      <div>
+        <span class="pill" id="rolePill">role</span>
+        <span class="meta" id="userLabel"></span>
+      </div>
+      <button class="secondary" id="logoutBtn">Sign out</button>
+    </div>
+    <div id="log"></div>
+    <div class="row">
+      <textarea id="prompt" rows="2" placeholder="Ask about a card, a transaction, or a dispute"></textarea>
+      <button id="sendBtn">Send</button>
+    </div>
+    <div class="quota" id="quotaLabel"></div>
+    <div id="chatErr" class="err"></div>
+  </div>
+</div>
+<script>
+(function () {
+  const state = {
+    token: sessionStorage.getItem("acme_token") || "",
+    role: sessionStorage.getItem("acme_role") || "",
+    user: sessionStorage.getItem("acme_user") || "",
+    conversationId: sessionStorage.getItem("acme_conv") || ("web-" + Math.random().toString(36).slice(2)),
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const loginView = $("loginView");
+  const chatView = $("chatView");
+  const log = $("log");
+
+  function setErr(el, text) { el.textContent = text || ""; }
+
+  function saveSession(data) {
+    state.token = data.access_token;
+    state.role = data.role || "";
+    state.user = data.label || "";
+    sessionStorage.setItem("acme_token", state.token);
+    sessionStorage.setItem("acme_role", state.role);
+    sessionStorage.setItem("acme_user", state.user);
+    sessionStorage.setItem("acme_conv", state.conversationId);
+  }
+
+  function clearSession() {
+    state.token = ""; state.role = ""; state.user = "";
+    ["acme_token", "acme_role", "acme_user", "acme_conv"].forEach((k) => sessionStorage.removeItem(k));
+  }
+
+  function showChat() {
+    loginView.classList.add("hidden");
+    chatView.classList.remove("hidden");
+    $("rolePill").textContent = state.role || "user";
+    $("userLabel").textContent = state.user ? ("· " + state.user) : "";
+    refreshQuota();
+    $("prompt").focus();
+  }
+
+  function addMsg(text, cls) {
+    const el = document.createElement("div");
+    el.className = "msg " + cls;
+    el.textContent = text;
+    log.appendChild(el);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  async function loginWithKey(key) {
+    const resp = await fetch("/auth/key", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || ("Login failed (" + resp.status + ")"));
+    saveSession(data);
+    return data;
+  }
+
+  async function refreshQuota() {
+    if (!state.token) return;
+    try {
+      const resp = await fetch("/quota", { headers: { Authorization: "Bearer " + state.token } });
+      if (resp.status === 401) { expire(); return; }
+      if (!resp.ok) return;
+      const q = await resp.json();
+      const req = q.requests || {};
+      const tok = q.tokens || {};
+      $("quotaLabel").textContent =
+        "Today: " + (req.used || 0) + "/" + (req.limit || 0) + " requests · " +
+        (tok.used || 0) + "/" + (tok.limit || 0) + " tokens · " +
+        (q.per_minute ? q.per_minute.user_limit + " req/min" : "");
+    } catch (_) {}
+  }
+
+  function expire() {
+    clearSession();
+    chatView.classList.add("hidden");
+    loginView.classList.remove("hidden");
+    setErr($("loginErr"), "Session expired or revoked. Paste your access key again.");
+  }
+
+  async function send() {
+    const text = $("prompt").value.trim();
+    if (!text) return;
+    setErr($("chatErr"), "");
+    addMsg(text, "me");
+    $("prompt").value = "";
+    $("sendBtn").disabled = true;
+
+    const endpoint = state.role === "AUTHENTICATED_CUSTOMER" ? "/chat/customer" : "/chat/employee";
+    try {
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + state.token,
+        },
+        body: JSON.stringify({ user_prompt: text, conversation_id: state.conversationId }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 401) { expire(); return; }
+      if (resp.status === 429) {
+        const wait = resp.headers.get("retry-after") || "";
+        addMsg((data.detail || "Rate limit reached.") + (wait ? (" Retry in " + wait + "s.") : ""), "sys");
+        return;
+      }
+      if (!resp.ok) {
+        addMsg(data.detail || ("Request failed (" + resp.status + ")"), "sys");
+        return;
+      }
+      addMsg(data.answer || "(empty response)", "bot");
+      refreshQuota();
+    } catch (e) {
+      setErr($("chatErr"), "Network error: " + e.message);
+    } finally {
+      $("sendBtn").disabled = false;
+      $("prompt").focus();
+    }
+  }
+
+  $("loginBtn").addEventListener("click", async () => {
+    setErr($("loginErr"), "");
+    const key = $("keyInput").value.trim();
+    if (!key) { setErr($("loginErr"), "Enter your access key."); return; }
+    $("loginBtn").disabled = true;
+    try {
+      await loginWithKey(key);
+      $("keyInput").value = "";
+      showChat();
+    } catch (e) {
+      setErr($("loginErr"), e.message);
+    } finally {
+      $("loginBtn").disabled = false;
+    }
+  });
+
+  $("keyInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $("loginBtn").click();
+  });
+
+  $("logoutBtn").addEventListener("click", () => { clearSession(); location.reload(); });
+
+  $("sendBtn").addEventListener("click", send);
+  $("prompt").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+  });
+
+  // Auto-login when the key is part of the shared link.
+  const params = new URLSearchParams(location.search);
+  const urlKey = params.get("key");
+  if (urlKey) {
+    history.replaceState(null, "", "/demo");
+    loginWithKey(urlKey).then(showChat).catch((e) => setErr($("loginErr"), e.message));
+  } else if (state.token) {
+    showChat();
+  }
+})();
+</script>
+</body>
+</html>
