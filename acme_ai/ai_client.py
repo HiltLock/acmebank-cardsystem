@@ -234,11 +234,11 @@ def ai_embed(
     if not model:
         p = effective_provider()
         if p == "openai":
-            model = "text-embedding-3-small"
+            model = os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small")
         elif p == "gemini":
             model = "gemini/text-embedding-004"
         elif p == "vertex":
-            model = "vertex_ai/text-embedding-004"
+            model = os.getenv("VERTEX_EMBEDDING_MODEL", "vertex_ai/text-embedding-004")
         else:
             raise RuntimeError("No cloud embedding model configured for local mode")
 

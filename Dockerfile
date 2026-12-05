@@ -11,6 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ffmpeg \
         curl \
         ca-certificates \
+        zstd \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Ollama (local model server) and pull the default local model so the
@@ -19,7 +20,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG OLLAMA_MODEL=qwen2.5:3b
 RUN curl -fsSL https://ollama.com/install.sh | sh
 ENV OLLAMA_MODELS=/root/.ollama/models
-RUN ollama pull ${OLLAMA_MODEL}
+RUN (ollama serve >/dev/null 2>&1 &) && \
+    for i in $(seq 1 60); do ollama list >/dev/null 2>&1 && break; sleep 1; done && \
+    ollama pull ${OLLAMA_MODEL}
 
 # Install CPU-only PyTorch first so the image does not pull multi-GB CUDA
 # wheels. The later `-r requirements.txt` step skips torch because it is
@@ -40,6 +43,6 @@ ENV OLLAMA_MODELS=/root/.ollama/models
 EXPOSE 9500
 
 COPY docker-entrypoint.sh /docker-entrypoint.sh
-RUN chmod +x /docker-entrypoint.sh
+RUN sed -i 's/\r$//' /docker-entrypoint.sh && chmod +x /docker-entrypoint.sh
 
 ENTRYPOINT ["/docker-entrypoint.sh"]

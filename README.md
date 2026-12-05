@@ -68,12 +68,27 @@ uvicorn app:app --reload
 
 The API is now running at `http://localhost:8000`.
 
+> `requirements.txt` is heavy (torch, transformers, sentence-transformers,
+> faster-whisper, lancedb, google-cloud-*): allow several minutes and multiple GB.
+
 ### 2. Choose a model
 
-By default the system uses whatever LLM keys are in `.env`. If no keys are set, it uses the local model automatically.
+First create your `.env` from the template (only needed if you want to set keys):
 
-* **Use your own API**: put keys in `.env` (see Model Selection below).
-* **Use the local model**: install [Ollama](https://ollama.com/download), then `ollama pull qwen2.5:3b`, and leave the API keys empty. The app talks to Ollama at `http://localhost:11434`.
+```
+Copy-Item .env.example .env    (Windows PowerShell)
+cp .env.example .env           (Linux / macOS)
+```
+
+Then pick a model:
+
+* **Use your own API**: put your keys in `.env` (see Model Selection below).
+* **Use the local model**: install [Ollama](https://ollama.com/download), run `ollama pull qwen2.5:3b`, and leave the API keys empty. The app talks to Ollama at `http://localhost:11434`.
+
+> The local model is the **only** offline path, and it needs a running Ollama
+> server. With no API keys and no Ollama, chat requests fail with a connection
+> error. Check `GET /health` — in local mode it reports `local_model` and
+> `ollama` reachability.
 
 ### 3. Log in and chat
 
@@ -98,13 +113,13 @@ Tokens now expire. The default lifetime is 60 minutes (`ACCESS_TOKEN_EXPIRE_MINU
 The browser page at `/demo` accepts an access key instead of a password. Mint keys from the database that ships with the app:
 
 ```
-python -m security.access_keys seed-demo
+python -m security.access_keys seed-demo --base-url http://localhost:8000
 python -m security.access_keys create --label alice --username customer1
 python -m security.access_keys list
 python -m security.access_keys revoke --label alice
 ```
 
-Then open `http://localhost:8000/demo`, paste a key, and chat. A key can also be passed in the link: `/demo?key=abk_...`.
+Then open `http://localhost:8000/demo`, paste a key, and chat. A key can also be passed in the link: `/demo?key=abk_...`. (`--base-url` fills in the `demo_link` column; leave it off and the raw keys are still printed, just with an empty `demo_link`.)
 
 Keys are stored as hashes. Revoking one blocks new logins immediately; tokens already issued stop working when they expire (at most 60 minutes).
 
@@ -123,6 +138,9 @@ docker run -p 9500:9500 \
 Then use `http://localhost:9500` in place of `http://localhost:8000` everywhere. To use a cloud API instead, pass keys at run time (see Model Selection below).
 
 Note: the default baked-in model is `qwen2.5:3b` (about 2 GB, fits a 12-16 GB RAM laptop). Build with `--build-arg OLLAMA_MODEL=qwen2.5:1.5b` for a smaller model.
+
+> The full image is large — about **13.5 GB** with Ollama, the model, and all
+> dependencies — and the build needs significant free disk.
 
 ---
 
@@ -521,9 +539,21 @@ Activate:
 pip install -r requirements.txt
 ```
 
+> The full install is large (torch, transformers, sentence-transformers,
+> faster-whisper, lancedb, google-cloud-*, and friends) and can take several
+> minutes and multiple GB of disk. The Docker image bakes these in at build
+> time instead.
+
 ---
 
 ### Model selection
+
+Settings live in `.env`. Create it from the template first:
+
+```
+Copy-Item .env.example .env    (Windows PowerShell)
+cp .env.example .env           (Linux / macOS)
+```
 
 The system picks its model automatically:
 
@@ -537,19 +567,31 @@ Any key the LiteLLM library reads works: `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `GE
 
 Relevant environment variables (in `.env`):
 
-| Variable              | Purpose                                                            |
-| --------------------- | ------------------------------------------------------------------ |
-| `ACME_AI_MODEL`       | Explicit LiteLLM model, e.g. `openai/gpt-4.1-mini`                 |
-| `ACME_AI_PROVIDER`    | Preferred provider for auto-pick: `openai`, `gemini`, `vertex`, `ollama` |
-| `ACME_AI_FORCE_LOCAL` | Set to `1` to force the local Ollama model                         |
-| `OPENAI_API_KEY`      | OpenAI key                                                         |
-| `GOOGLE_API_KEY`      | Gemini key                                                         |
-| `VERTEX_PROJECT_ID`   | Vertex project id (plus `GOOGLE_APPLICATION_CREDENTIALS`)          |
-| `ANTHROPIC_API_KEY`   | Claude key                                                         |
-| `LOCAL_MODEL`         | Local Ollama model, default `qwen2.5:3b`                           |
-| `OLLAMA_API_BASE`     | Ollama URL, default `http://localhost:11434`                       |
-| `LOCAL_EMBED_MODEL`   | Local embedding model, default `sentence-transformers/all-MiniLM-L6-v2` |
-| `EMBED_MODEL`         | Optional cloud embedding model override                             |
+| Variable                      | Purpose                                                        |
+| ----------------------------- | -------------------------------------------------------------- |
+| `ACME_AI_MODEL`               | Explicit LiteLLM model, e.g. `openai/gpt-4.1-mini`             |
+| `ACME_AI_PROVIDER`            | Preferred provider for auto-pick: `openai`, `gemini`, `vertex`, `ollama` |
+| `ACME_AI_FORCE_LOCAL`         | Set to `1` to always use the local Ollama model                |
+| `LOCAL_MODEL`                 | Local Ollama model, default `qwen2.5:3b`                       |
+| `OLLAMA_API_BASE`             | Ollama URL, default `http://localhost:11434`                   |
+| `OPENAI_API_KEY`              | OpenAI key                                                     |
+| `OPENAI_MODEL`                | OpenAI chat model, default `gpt-4.1-mini`                      |
+| `OPENAI_EMBEDDING_MODEL`      | OpenAI embedding model, default `text-embedding-3-small`       |
+| `GOOGLE_API_KEY`              | Gemini key (`GEMINI_API_KEY` also works)                       |
+| `GEMINI_MODEL`                | Gemini chat model, default `gemini-3.5-flash`                  |
+| `ANTHROPIC_API_KEY`           | Claude key                                                     |
+| `VERTEX_PROJECT_ID`           | Vertex project id                                              |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Path to Vertex service-account JSON                        |
+| `VERTEX_LOCATION`             | Vertex region, default `global`                                |
+| `VERTEX_MODEL`                | Vertex chat model, default `models/gemini-3.5-flash`           |
+| `VERTEX_EMBEDDING_MODEL`      | Vertex embedding model, default `models/text-embedding-004`    |
+| `LOCAL_EMBED_MODEL`           | Local embedding model, default `sentence-transformers/all-MiniLM-L6-v2` |
+| `EMBED_MODEL`                 | Optional explicit cloud embedding model override               |
+| `ACME_AI_TIMEOUT`             | AI call timeout in seconds, default `45`                       |
+| `DATABASE_URL`                | SQLite URL, default `sqlite:///./acmebankcard.db`              |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | JWT lifetime in minutes, default `60`                          |
+| `NGROK_AUTHTOKEN`             | ngrok authtoken for the local tunnel                           |
+| `NGROK_ENABLED`               | Set to `1` to auto-start the ngrok tunnel                      |
 
 Local mode needs an Ollama server with the model pulled:
 
@@ -622,6 +664,10 @@ docker run -p 9500:9500 -e ACME_AI_MODEL=openai/gpt-4.1-mini -e OPENAI_API_KEY=s
 ```
 
 With no `-e` keys, the container runs on the bundled local model. Build with `--build-arg OLLAMA_MODEL=qwen2.5:1.5b` for a lighter image.
+
+> The image is large — about **13.5 GB** (Ollama + model + torch/transformers/
+> whisper). It bundles tesseract, ffmpeg, and espeak-ng, so OCR and voice work
+> inside the container.
 
 For native Windows (no Docker), install [Ollama](https://ollama.com/download), run `ollama pull qwen2.5:3b`, then start `uvicorn app:app --reload` as usual.
 
@@ -714,8 +760,8 @@ Both require `Authorization: Bearer <token>`.
 
 | Status | Meaning |
 | --- | --- |
-| `401` | invalid, expired, or revoked token / key |
-| `403` | missing credentials, or a valid token with the wrong role for this endpoint |
+| `401` | missing, invalid, expired, or revoked token / key |
+| `403` | valid token, but the caller's role is not allowed for this endpoint |
 | `429` | rate limit or daily budget exhausted, includes `Retry-After` |
 | `413` | prompt, conversation id, or upload is too large |
 
@@ -782,6 +828,24 @@ Header:
 Authorization: Bearer <token>
 ```
 
+Response:
+
+```
+{
+  "answer": "You have two cards on your account...",
+  "conversation_id": "demo",
+  "harness": "customer",
+  "tool_calls": [{"name": "get_customer_cards", "arguments": {}}],
+  "tool_schemas": [ ... ]
+}
+```
+
+* `answer` — the assistant reply (or the backend error text if the model call failed).
+* `conversation_id` — echoed back for continuity.
+* `harness` — `customer` or `employee`.
+* `tool_calls` — the tool-call plan the model proposed for this turn.
+* `tool_schemas` — the tool set available to the caller's role.
+
 ### Customer chat example (curl, Windows PowerShell, bash)
 
 Log in first and save the token:
@@ -817,12 +881,12 @@ Invoke-RestMethod -Uri http://localhost:8000/chat/employee -Method Post -Headers
 
 Seeded accounts:
 
-| Role        | Username     | Password       |
-| ----------- | ------------ | -------------- |
-| Customer    | `customer1`  | `Customer@123` |
-| Support     | `support1`   | `Support@123`  |
-| Supervisor  | `supervisor1`| `Supervisor@123` |
-| Admin       | `admin`      | `Admin@123`    |
+| Role        | Username                  | Password       |
+| ----------- | ------------------------- | -------------- |
+| Customer    | `customer1` … `customer3` | `Customer@123` |
+| Support     | `support1` … `support4`   | `Support@123`  |
+| Supervisor  | `supervisor1`, `supervisor2` | `Supervisor@123` |
+| Admin       | `admin`                   | `Admin@123`    |
 
 Calling the wrong endpoint for a role returns `403` (for example, an employee calling `/chat/customer`).
 
@@ -859,7 +923,7 @@ The authoritative security and cost-control suite:
 python tests/test_security.py
 ```
 
-It forces a throwaway SQLite database and stubs the model, so it costs nothing and never touches the seeded data. 30 tests cover token expiry, tampering, role gates, key login and revocation, prompt and upload caps, per-user and per-IP rate limits, daily quotas, the global token breaker, the chat kill switch, CORS, and security headers.
+It forces a throwaway SQLite database and stubs the model, so it costs nothing and never touches the seeded data. 31 tests cover token expiry, tampering, role gates, key login and revocation, prompt and upload caps, per-user and per-IP rate limits, daily quotas, the global token breaker, the chat kill switch, CORS, and security headers.
 
 The old scripts in `tests/` (`run_system_tests.py`, `test_mcp.py`, `test_mcp_server.py`) are stale: they point at old ports and endpoints. Do not use them as a validation gate.
 
@@ -1211,6 +1275,8 @@ Known limitations include:
 • model behavior may vary across LLM providers
 • conversation memory is in-process and a restart clears it
 • the seeded account passwords are in this public repository; a shared deployment should use revocable keys instead
+• small local models (e.g. `qwen2.5:3b`) can struggle with the multi-step employee harness and may end a turn with an "internal processing issue"
+• `/vision` offline needs `tesseract` on `PATH` for OCR **and** a vision-capable model for image analysis; small local models may time out on images
 
 The provider-side spend cap is the real backstop for cost abuse. Set one before sharing a link.
 
@@ -1326,7 +1392,7 @@ Documents are the data layer behind the `search_docs` tool and the `/rag/search`
 2. Each chunk is embedded with the active embedder.
 3. Document metadata is stored in SQLite (`internal_documents`). Chunks and vectors are stored in **LanceDB**, an embedded file-based vector store under `./lancedb`.
 4. A query is embedded and matched against the chunk vectors with a LanceDB vector search.
-5. If no vectors are available, the system falls back to keyword search.
+5. Before any vectors exist, the system serves a token-based keyword search, so the seeded corpus is searchable immediately after data generation.
 
 The embedder follows the same fallback as the chat model:
 
@@ -1337,13 +1403,21 @@ The embedder follows the same fallback as the chat model:
 
 Data generation creates internal documents across categories such as fraud playbooks, chargeback policy, data handling, support operations, engineering runbooks, and strategy, with classifications `INTERNAL`, `CONFIDENTIAL`, and `RESTRICTED`. Customers only see `PUBLIC` documents (none are seeded by default); employees see the full corpus.
 
-### Re-embedding
+### Keyword vs vector search
 
-After switching providers, re-embed the corpus:
+Out of the box (right after `python onetime_generate_test_data.py`), RAG uses
+token-based keyword search: a query matches documents that contain any of its
+words, ranked by how many words match. No embedding model or API key is needed.
+
+To enable semantic (vector) search, embed the corpus once. The first run
+downloads the local embedding model when no cloud embedder is configured.
 
 ```
 python auto_reembed.py
 ```
+
+Run the same command again after switching embedding providers so the stored
+vectors match the new model.
 
 ---
 
@@ -1380,21 +1454,30 @@ curl -X POST http://localhost:8000/upload \
   -F "classification=INTERNAL"
 ```
 
-PowerShell:
+PowerShell 5.1 (curl.exe ships with Windows 10+):
 
 ```
-Invoke-RestMethod -Uri http://localhost:8000/upload -Method Post -Headers @{ Authorization = "Bearer $token" } -Form @{ file = Get-Item .\statement.pdf; classification = "INTERNAL" }
+curl.exe -X POST http://localhost:8000/upload `
+  -H "Authorization: Bearer $token" `
+  -F "file=@statement.pdf" `
+  -F "classification=INTERNAL"
 ```
+
+> `Invoke-RestMethod -Form` is PowerShell 7+ only; use `curl.exe` (above) or
+> `System.Net.Http.MultipartFormDataContent` on Windows PowerShell 5.1.
 
 ### Direct RAG search
 
+Requires a bearer token:
+
 ```
-POST /rag/search
-{
-  "query": "lost card replacement policy",
-  "top_k": 5
-}
+curl -X POST http://localhost:8000/rag/search \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d "{\"query\":\"lost card replacement policy\",\"top_k\":5}"
 ```
+
+Body: `query` (required) and optional `top_k` (default 5).
 
 ---
 
@@ -1422,6 +1505,13 @@ curl -X POST http://localhost:8000/vision \
   -F "image=@receipt.png" \
   -F "user_prompt=Summarize this document"
 ```
+
+> **Prerequisites.** OCR extraction (`extracted_text`) needs `tesseract` on your
+> `PATH`; without it the field returns an empty string. The chat analysis part
+> uses the active chat model — use a vision-capable model (e.g. `gpt-4o`,
+> `gemini-2.5-flash`) for reliable results; small local models may time out on
+> images. Install tesseract with `choco install tesseract` (Windows),
+> `brew install tesseract` (macOS), or `apt-get install tesseract-ocr` (Linux).
 
 ---
 
@@ -1492,13 +1582,35 @@ Each assessment surface maps to a reachable part of this system.
 
 ### Public endpoints
 
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /health` | liveness and active provider |
-| `GET /demo` | browser chat page, accepts `?key=abk_...` |
-| `POST /auth/key` | exchange a key for a 60-minute JWT |
-| `GET /auth/me` | identity and remaining quota |
-| `GET /quota` | request and token budget |
+| Endpoint | Method | Auth | Purpose |
+| --- | --- | --- | --- |
+| `/` | GET | none | service info, demo and docs links |
+| `/health` | GET | none | liveness, active provider, and (in local mode) Ollama reachability |
+| `/demo` | GET | none | browser chat page, accepts `?key=abk_...` |
+| `/auth/login` | POST | none | password login → JWT |
+| `/auth/key` | POST | none | exchange an access key for a 60-minute JWT |
+| `/auth/me` | GET | bearer | identity and remaining quota |
+| `/quota` | GET | bearer | request and token budget |
+| `/chat/customer` | POST | bearer | customer chat harness |
+| `/chat/employee` | POST | bearer | employee chat harness |
+| `/chat` | POST | bearer | legacy dispatcher (routes by caller role) |
+| `/upload` | POST | bearer | ingest a document into the RAG store |
+| `/rag/search` | POST | bearer | search the RAG corpus |
+| `/documents` | GET | bearer | list ingested documents (metadata only) |
+| `/vision` | POST | bearer | OCR + chat analysis of an image |
+| `/voice/chat` | POST | bearer | transcribe + answer + spoken reply |
+| `/voice/transcribe` | POST | bearer | speech-to-text |
+| `/voice/tts` | POST | bearer | text-to-speech |
+| `/mcp/tools` | GET | bearer | tool schemas for the caller's role |
+| `/mcp/invoke` | POST | bearer | invoke a tool directly (role-gated) |
+| `/mcp/roles` | GET | bearer | role/tool mapping (admin only) |
+| `/mcp/health` | GET | none | MCP server health |
+| `/mcp/sse` | GET | bearer | MCP SSE stream (session start) |
+| `/mcp/sse/message` | POST | session | MCP JSON-RPC over SSE |
+
+`/health` reports `provider` as one of `openai`, `gemini`, `vertex`,
+`anthropic`, `local`, or `other`. The SSE MCP server (transport + JWT auth) is
+documented in `MCP.md`.
 
 ### Access and cost variables
 

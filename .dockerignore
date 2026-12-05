@@ -15,6 +15,10 @@ __pycache__
 *.pyo
 *.log
 
+# Runtime data (regenerated locally)
+*.db
+lancedb/
+
 # Test artifacts
 test_guard.db
 test_import.db

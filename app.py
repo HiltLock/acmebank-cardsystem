@@ -66,18 +66,41 @@ def _startup():
     start_tunnel_in_background()
 
 
+def _ollama_status() -> str:
+    """Whether a local Ollama server is reachable (used when provider == local)."""
+    base = (os.getenv("OLLAMA_API_BASE", "http://localhost:11434") or "").rstrip("/")
+    try:
+        import requests
+
+        resp = requests.get(f"{base}/api/tags", timeout=2)
+        if resp.status_code == 200:
+            return "reachable"
+        return f"unreachable (HTTP {resp.status_code})"
+    except Exception as e:
+        return f"unreachable ({type(e).__name__})"
+
+
 @app.get("/health")
 def health():
-    from acme_ai.ai_client import effective_provider
+    from acme_ai.ai_client import effective_provider, resolve_model
     from security.limits import LIMITS
 
-    return {
+    provider = effective_provider()
+    payload = {
         "status": "ok",
         "service": "AcmeBank Card Support AI",
-        "provider": effective_provider(),
+        "provider": provider,
         "chat_enabled": LIMITS.chat_enabled,
         "guard_enabled": LIMITS.enabled,
     }
+
+    # In local mode, surface the configured model and whether Ollama is actually
+    # reachable, so an "offline" failure is visible at a glance.
+    if provider == "local":
+        payload["local_model"] = resolve_model()
+        payload["ollama"] = _ollama_status()
+
+    return payload
 
 
 @app.get("/demo")

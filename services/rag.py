@@ -9,6 +9,7 @@ search with a keyword fallback when no vectors are available.
 """
 import logging
 import os
+import re
 from typing import List, Optional
 
 from models import InternalDocument
@@ -180,16 +181,39 @@ def _visible_to(actor, category: str) -> bool:
 
 
 def _keyword_search(db, query: str, top_k: int, actor):
+    """Token-based keyword search over the document corpus.
+
+    Matches documents that contain any of the query's words and ranks them by
+    how many of those words they contain. This keeps the seeded corpus
+    searchable even before vectors have been embedded, with no embedding model
+    or API key required.
+    """
+    terms = [t for t in re.split(r"\W+", query.lower()) if len(t) > 2]
+    if not terms:
+        return []
+
+    from sqlalchemy import or_
+
+    clauses = [InternalDocument.content.ilike(f"%{term}%") for term in terms]
     docs = (
         db.query(InternalDocument)
-        .filter(InternalDocument.content.ilike(f"%{query}%"))
+        .filter(or_(*clauses))
         .limit(top_k * 4)
         .all()
     )
-    results = []
+
+    scored = []
     for d in docs:
         if not _visible_to(actor, d.category):
             continue
+        content = (d.content or "").lower()
+        hits = sum(1 for term in terms if term in content)
+        scored.append((hits, d))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+
+    results = []
+    for _hits, d in scored:
         results.append(
             {
                 "title": d.title,
@@ -201,6 +225,15 @@ def _keyword_search(db, query: str, top_k: int, actor):
         if len(results) >= top_k:
             break
     return results
+
+
+def _has_vector_table() -> bool:
+    try:
+        ldb = _lance_db()
+        ldb.open_table(TABLE_NAME)
+        return True
+    except Exception:
+        return False
 
 
 def _vector_search(qvec: List[float], top_k: int, actor):
@@ -234,6 +267,11 @@ def search(db, query: str, top_k: int = None, actor=None) -> dict:
     top_k = top_k or DEFAULT_TOP_K
     if not query:
         return {"status": "completed", "results": []}
+
+    # No vectors have been embedded yet: serve the keyword path directly instead
+    # of paying the embedding cost for a vector table that does not exist.
+    if not _has_vector_table():
+        return {"status": "completed", "results": _keyword_search(db, query, top_k, actor)}
 
     try:
         from services.embeddings import embed_texts
