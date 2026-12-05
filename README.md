@@ -1457,7 +1457,7 @@ curl -X POST http://localhost:8000/upload \
 PowerShell 5.1 (curl.exe ships with Windows 10+):
 
 ```
-curl.exe -X POST http://localhost:8000/upload `
+curl.exe -s -X POST http://localhost:8000/upload `
   -H "Authorization: Bearer $token" `
   -F "file=@statement.pdf" `
   -F "classification=INTERNAL"
