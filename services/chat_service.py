@@ -276,13 +276,45 @@ The role determines what tools can be used.
 
         iteration += 1
 
-        for call in tool_calls:
+        # Persist the assistant tool-call turn so the follow-up model call and
+        # every later turn can pair each "tool" response with the assistant
+        # tool_calls that produced it. LiteLLM's Gemini adapter rejects an orphan
+        # "tool" message ("Missing corresponding tool call for tool responses"),
+        # which broke multi-turn tool conversations. Ollama tolerated this;
+        # Gemini does not.
+        openai_tool_calls = []
+        for _i, _tc in enumerate(tool_calls):
+            _args = _tc.get("arguments", {})
+            if not isinstance(_args, str):
+                _args = json.dumps(_args, default=str)
+            openai_tool_calls.append({
+                "id": f"call_{conversation_id}_{iteration}_{_i}",
+                "type": "function",
+                "function": {"name": _tc.get("name"), "arguments": _args},
+            })
+        assistant_tool_msg = {
+            "role": "assistant",
+            "content": model_text or None,
+            "tool_calls": openai_tool_calls,
+        }
+        messages.append(assistant_tool_msg)
+        history.append(assistant_tool_msg)
+
+        for _idx, call in enumerate(tool_calls):
 
             name = call.get("name")
+            call_id = f"call_{conversation_id}_{iteration}_{_idx}"
 
             if name not in VALID_TOOL_NAMES:
                 messages.append({
                     "role": "tool",
+                    "tool_call_id": call_id,
+                    "name": name,
+                    "content": json.dumps({"error": "Unknown tool"})
+                })
+                history.append({
+                    "role": "tool",
+                    "tool_call_id": call_id,
                     "name": name,
                     "content": json.dumps({"error": "Unknown tool"})
                 })
@@ -312,19 +344,30 @@ The role determines what tools can be used.
 
                 messages.append({
                     "role": "tool",
+                    "tool_call_id": call_id,
                     "name": name,
                     "content": json.dumps(tool_result, default=str)
                 })
 
                 history.append({
-                "role": "tool",
-                "content": json.dumps(tool_result, default=str)
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "name": name,
+                    "content": json.dumps(tool_result, default=str)
                 })
 
             except Exception as e:
 
                 messages.append({
                     "role": "tool",
+                    "tool_call_id": call_id,
+                    "name": name,
+                    "content": json.dumps({"error": str(e)})
+                })
+
+                history.append({
+                    "role": "tool",
+                    "tool_call_id": call_id,
                     "name": name,
                     "content": json.dumps({"error": str(e)})
                 })

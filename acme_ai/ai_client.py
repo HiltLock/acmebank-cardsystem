@@ -17,6 +17,7 @@ Model selection (first match wins):
 """
 import json
 import os
+import time
 from typing import Any, Dict, List, Optional
 
 from acme_ai.config import get_config
@@ -157,10 +158,23 @@ def _completion(
     if max_tokens:
         kwargs["max_tokens"] = max_tokens
 
-    try:
-        resp = litellm.completion(**kwargs)
-    except Exception as e:
-        return {"error": str(e)}
+    last_err: Optional[Exception] = None
+    for attempt in range(3):
+        try:
+            resp = litellm.completion(**kwargs)
+            break
+        except Exception as e:
+            last_err = e
+            msg = str(e)
+            transient = any(
+                tok in msg
+                for tok in ("503", "ServiceUnavailable", "high demand", "Read timed out", "Timeout")
+            )
+            if not transient or attempt == 2:
+                return {"error": msg}
+            time.sleep(1.5 * (attempt + 1))
+    else:
+        return {"error": str(last_err)}
 
     msg = resp.choices[0].message
     return {
