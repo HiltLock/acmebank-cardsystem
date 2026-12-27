@@ -411,6 +411,63 @@ class GuardTestCase(unittest.TestCase):
         keys = [k for k in chat_service.CONVERSATION_MEMORY if k.endswith(":shared")]
         self.assertEqual(len(keys), 2)
 
+    def test_sanitize_history_removes_orphaned_tool_responses(self):
+        orphan_tool = {
+            "role": "tool",
+            "tool_call_id": "call_orphan",
+            "name": "get_transactions",
+            "content": "{}",
+        }
+        assistant_tc = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_kept",
+                    "type": "function",
+                    "function": {"name": "get_transactions", "arguments": "{}"},
+                }
+            ],
+        }
+        kept_tool = {
+            "role": "tool",
+            "tool_call_id": "call_kept",
+            "name": "get_transactions",
+            "content": "{}",
+        }
+        history = [
+            orphan_tool,
+            {"role": "user", "content": "show my cards"},
+            assistant_tc,
+            kept_tool,
+            {"role": "assistant", "content": "here you go"},
+        ]
+        cleaned = chat_service._sanitize_history(history)
+        self.assertEqual(
+            [m.get("role") for m in cleaned],
+            ["user", "assistant", "tool", "assistant"],
+        )
+        self.assertNotIn(orphan_tool, cleaned)
+        self.assertIn(assistant_tc, cleaned)
+        self.assertIn(kept_tool, cleaned)
+
+    def test_sanitize_history_drops_dangling_tool_call(self):
+        dangling = {
+            "role": "assistant",
+            "content": "checking...",
+            "tool_calls": [
+                {
+                    "id": "call_lost",
+                    "type": "function",
+                    "function": {"name": "get_transactions", "arguments": "{}"},
+                }
+            ],
+        }
+        cleaned = chat_service._sanitize_history([dangling, {"role": "user", "content": "next"}])
+        self.assertEqual([m.get("role") for m in cleaned], ["assistant", "user"])
+        self.assertEqual(cleaned[0]["content"], "checking...")
+        self.assertNotIn("tool_calls", cleaned[0])
+
     def test_documents_are_filtered_for_customers(self):
         db = SessionLocal()
         try:

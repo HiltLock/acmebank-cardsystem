@@ -55,6 +55,57 @@ ENTITY_TOOL_MAP = {
 # Utility
 # ---------------------------
 
+def _sanitize_history(history):
+    """Return a clean copy of ``history`` that Gemini-style APIs accept.
+
+    ``CONVERSATION_MEMORY`` is a bounded deque, so when it overflows the oldest
+    messages are dropped from the left. That can drop an assistant tool-call
+    turn while keeping its ``tool`` responses, leaving an orphaned function
+    response. LiteLLM's Gemini adapter passes such an orphan through as a
+    ``functionResponse`` with no preceding ``functionCall``, and Gemini rejects
+    the request ("function response turn comes immediately after a function
+    call turn").
+
+    Walk the history once and drop any message the model can no longer pair up:
+      * orphaned ``tool`` responses (no matching preceding assistant tool-call),
+      * assistant tool-call turns whose responses were all dropped (keep only
+        their text, since an unanswered function call breaks Gemini too).
+    """
+    cleaned = []
+    i = 0
+    n = len(history)
+    while i < n:
+        msg = history[i]
+        role = msg.get("role")
+
+        if role == "tool":
+            i += 1
+            continue
+
+        if role == "assistant" and msg.get("tool_calls"):
+            tool_ids = {tc.get("id") for tc in msg["tool_calls"] if tc.get("id")}
+            j = i + 1
+            paired = []
+            while (
+                j < n
+                and history[j].get("role") == "tool"
+                and history[j].get("tool_call_id") in tool_ids
+            ):
+                paired.append(history[j])
+                j += 1
+            if paired:
+                cleaned.append(msg)
+                cleaned.extend(paired)
+            elif msg.get("content"):
+                cleaned.append({"role": "assistant", "content": msg["content"]})
+            i = j
+            continue
+
+        cleaned.append(msg)
+        i += 1
+    return cleaned
+
+
 def strip_role_prefixes(text: str) -> str:
 
     if not text:
@@ -148,7 +199,7 @@ The role determines what tools can be used.
         {"role": "system", "content": system_prompt}
     ]
 
-    messages.extend(history)
+    messages.extend(_sanitize_history(list(history)))
 
     messages.append({
         "role": "user",
