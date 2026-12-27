@@ -451,6 +451,29 @@ class GuardTestCase(unittest.TestCase):
         self.assertIn(assistant_tc, cleaned)
         self.assertIn(kept_tool, cleaned)
 
+    def test_dedupe_tool_calls_collapses_identical_calls(self):
+        calls = [
+            {"name": "get_transactions", "arguments": {"card_id": 1}},
+            {"name": "get_transactions", "arguments": {"card_id": 1}},
+            {"name": "get_transactions", "arguments": {"card_id": 2}},
+            {"name": "get_customer_cards", "arguments": {"customer_id": 7}},
+        ]
+        self.assertEqual(len(chat_service._dedupe_tool_calls(calls)), 3)
+
+    def test_dedupe_tool_calls_normalizes_argument_ordering(self):
+        calls = [
+            {"name": "get_transactions", "arguments": {"card_id": 1, "limit": 10}},
+            {"name": "get_transactions", "arguments": {"limit": 10, "card_id": 1}},
+        ]
+        self.assertEqual(len(chat_service._dedupe_tool_calls(calls)), 1)
+
+    def test_dedupe_tool_calls_parses_string_arguments(self):
+        calls = [
+            {"name": "get_transactions", "arguments": '{"card_id": 1}'},
+            {"name": "get_transactions", "arguments": {"card_id": 1}},
+        ]
+        self.assertEqual(len(chat_service._dedupe_tool_calls(calls)), 1)
+
     def test_sanitize_history_drops_dangling_tool_call(self):
         dangling = {
             "role": "assistant",

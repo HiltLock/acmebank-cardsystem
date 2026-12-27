@@ -106,6 +106,35 @@ def _sanitize_history(history):
     return cleaned
 
 
+def _dedupe_tool_calls(tool_calls):
+    """Drop duplicate tool calls so responses match the calls LiteLLM sends.
+
+    LiteLLM's Gemini adapter de-duplicates ``functionCall`` parts that share a
+    name and arguments, so two identical calls collapse into a single
+    ``functionCall``. If we then execute both and append two ``functionResponse``
+    messages, Gemini rejects the request ("function response turn comes
+    immediately after a function call turn"). Deduplicate on (name, canonical
+    arguments) so the responses we emit match what the model receives.
+    """
+    seen = set()
+    unique = []
+    for tc in tool_calls:
+        args = tc.get("arguments", {})
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except Exception:
+                args = {}
+        if not isinstance(args, dict):
+            args = {}
+        key = (tc.get("name"), json.dumps(args, sort_keys=True, default=str))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(tc)
+    return unique
+
+
 def strip_role_prefixes(text: str) -> str:
 
     if not text:
@@ -285,6 +314,8 @@ The role determines what tools can be used.
 
                 except Exception:
                     pass
+
+    tool_calls = _dedupe_tool_calls(tool_calls or [])
 
     # Record the proposed tool-call plan before execution so callers can
     # inspect it as an approve / deny block. Normalised to JSON-safe dicts.
