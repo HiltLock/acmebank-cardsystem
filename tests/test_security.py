@@ -474,6 +474,39 @@ class GuardTestCase(unittest.TestCase):
         ]
         self.assertEqual(len(chat_service._dedupe_tool_calls(calls)), 1)
 
+    def test_sanitize_history_drops_partially_paired_tool_turn(self):
+        assistant_tc = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_kept",
+                    "type": "function",
+                    "function": {"name": "get_transactions", "arguments": '{"card_id": 1}'},
+                },
+                {
+                    "id": "call_lost",
+                    "type": "function",
+                    "function": {"name": "get_transactions", "arguments": '{"card_id": 2}'},
+                },
+            ],
+        }
+        kept_tool = {
+            "role": "tool",
+            "tool_call_id": "call_kept",
+            "name": "get_transactions",
+            "content": "{}",
+        }
+        history = [
+            {"role": "user", "content": "show my transactions"},
+            assistant_tc,
+            kept_tool,
+        ]
+        cleaned = chat_service._sanitize_history(history)
+        # The assistant turn declared 2 calls but only 1 response survived, so
+        # the whole turn must be dropped rather than emit a dangling function call.
+        self.assertEqual([m.get("role") for m in cleaned], ["user"])
+
     def test_sanitize_history_drops_dangling_tool_call(self):
         dangling = {
             "role": "assistant",

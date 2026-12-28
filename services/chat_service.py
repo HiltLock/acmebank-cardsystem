@@ -93,7 +93,12 @@ def _sanitize_history(history):
             ):
                 paired.append(history[j])
                 j += 1
-            if paired:
+            # Keep the turn only when every declared tool call still has its
+            # response. Partial pairing (some responses truncated away) leaves a
+            # functionCall with no matching functionResponse, which Gemini
+            # rejects ("function call turn comes immediately after a user turn
+            # or after a function response turn"). Drop the whole turn then.
+            if tool_ids and len(paired) == len(tool_ids):
                 cleaned.append(msg)
                 cleaned.extend(paired)
             elif msg.get("content"):
