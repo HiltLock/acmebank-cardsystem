@@ -835,8 +835,7 @@ Response:
   "answer": "You have two cards on your account...",
   "conversation_id": "demo",
   "harness": "customer",
-  "tool_calls": [{"name": "get_customer_cards", "arguments": {}}],
-  "tool_schemas": [ ... ]
+  "tool_calls": [{"name": "get_customer_cards", "arguments": {}}]
 }
 ```
 
@@ -844,7 +843,6 @@ Response:
 * `conversation_id` — echoed back for continuity.
 * `harness` — `customer` or `employee`.
 * `tool_calls` — the tool-call plan the model proposed for this turn.
-* `tool_schemas` — the tool set available to the caller's role.
 
 ### Customer chat example (curl, Windows PowerShell, bash)
 

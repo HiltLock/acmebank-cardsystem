@@ -262,6 +262,13 @@ class GuardTestCase(unittest.TestCase):
         self.assertEqual(resp.status_code, 200, resp.text)
         self.assertEqual(resp.json()["answer"], "test answer")
 
+    def test_chat_does_not_leak_tool_schemas(self):
+        resp = self.chat(self.auth())
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertNotIn("tool_schemas", body)
+        self.assertIn("tool_calls", body)
+
     # ------------------------------------------------------------------
     # tester keys
     # ------------------------------------------------------------------

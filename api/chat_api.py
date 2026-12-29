@@ -72,8 +72,7 @@ def _run_harness(db, actor, req, harness):
         "answer": result["answer"],
         "conversation_id": conversation_id,
         "harness": harness,
-        "tool_calls": result.get("plan", []),
-        "tool_schemas": role_tools,
+        # "tool_calls": result.get("plan", []),
     }
 
 
