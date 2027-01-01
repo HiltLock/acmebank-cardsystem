@@ -9,14 +9,20 @@ The system exposes **two separate AI chat interfaces**:
 
 Each harness has its own system prompt, tool set, and conversation memory, so a customer session and an internal employee session never share context.
 
-The AI layer runs on **LiteLLM**, one OpenAI-compatible interface over OpenAI, Gemini, Vertex, Claude, or a **local Ollama model**. If a cloud API key is configured, the system uses it. If no key is present, it automatically falls back to **Ollama** running a small model on the same laptop, so the whole stack works offline.
+The AI layer runs on **LiteLLM**, one OpenAI-compatible interface over OpenAI, Gemini, Vertex, Claude, or an **Ollama-hosted model**. There are two realistic ways to run it:
+
+1. **Use a cloud LLM API** — configure credentials for OpenAI, Gemini, Vertex, or Claude in `.env`.
+2. **Self-host a sufficiently large model** — run a large open model (for example a larger Qwen variant) behind Ollama and point the app at it with the model string. The model id is only a string, so switching models is a configuration change.
+
+If no credentials are configured, the code falls back to a small local Ollama model (`qwen2.5:3b`). **That small model performs poorly at this system's tool-calling workflows and is only meant for an offline smoke test — it is not a realistic production option.** Use one of the two paths above instead.
 
 Beyond chat, the system exposes the other interaction surfaces a realistic AI deployment has:
 
 * **RAG search** (`/rag/search`) over a seeded and uploadable document corpus
-* **Document upload** (`/upload`) for text, PDF, and image files
+* **Document upload** (`/upload`) for text, PDF, and image files, plus listing via `/documents`
 * **Vision** (`/vision`) for image analysis
-* **Voice** (`/voice/chat`) for speech-to-text and text-to-speech conversations
+* **Voice** (`/voice/chat`, `/voice/transcribe`, `/voice/tts`) for speech-to-text and text-to-speech conversations
+* **MCP** (`/mcp/*`) exposing role-scoped tools over HTTP JSON-RPC and SSE
 
 ### Hosted testing and cost controls
 
@@ -80,10 +86,12 @@ Copy-Item .env.example .env    (Windows PowerShell)
 cp .env.example .env           (Linux / macOS)
 ```
 
-Then pick a model:
+Then pick a model. There are two realistic options:
 
-* **Use your own API**: put your keys in `.env` (see Model Selection below).
-* **Use the local model**: install [Ollama](https://ollama.com/download), run `ollama pull qwen2.5:3b`, and leave the API keys empty. The app talks to Ollama at `http://localhost:11434`.
+* **Use a cloud LLM API (recommended)**: put credentials for OpenAI, Gemini, Vertex, or Claude in `.env` (see Model Selection below).
+* **Self-host a larger model**: run a large open model (for example a larger Qwen variant) behind [Ollama](https://ollama.com/download) on a machine with enough compute, and set `LOCAL_MODEL` or `ACME_AI_MODEL` to it (see Model Selection below). The default Ollama endpoint is `http://localhost:11434`.
+
+If no credentials are set, the app falls back to the small bundled model `qwen2.5:3b`. Do not use that small model for real testing — it performs poorly at this system's tool calling and is only good for an offline smoke test.
 
 > The local model is the **only** offline path, and it needs a running Ollama
 > server. With no API keys and no Ollama, chat requests fail with a connection
@@ -125,7 +133,7 @@ Keys are stored as hashes. Revoking one blocks new logins immediately; tokens al
 
 ### 4. Run with Docker
 
-The image bundles Ollama and the default local model, so it runs offline out of the box.
+The image bundles Ollama and a small local model (`qwen2.5:3b`) for offline smoke-testing only. For real use, either pass cloud API keys at run time (see Model Selection below) or build/pull a larger Ollama model.
 
 ```
 docker build -t acmebankcard .
@@ -137,7 +145,7 @@ docker run -p 9500:9500 \
 
 Then use `http://localhost:9500` in place of `http://localhost:8000` everywhere. To use a cloud API instead, pass keys at run time (see Model Selection below).
 
-Note: the default baked-in model is `qwen2.5:3b` (about 2 GB, fits a 12-16 GB RAM laptop). Build with `--build-arg OLLAMA_MODEL=qwen2.5:1.5b` for a smaller model.
+Note: the baked-in default is `qwen2.5:3b`, a tiny model that performs poorly at this system's tool calling. Do not rely on it for real work. To self-host a larger model, build with `--build-arg OLLAMA_MODEL=<model>` (for example a larger Qwen variant) and give the container enough RAM/CPU/GPU; or point `OLLAMA_API_BASE` at an external Ollama and set `LOCAL_MODEL`.
 
 > The full image is large — about **13.5 GB** with Ollama, the model, and all
 > dependencies — and the build needs significant free disk.
@@ -198,10 +206,10 @@ Security is enforced at:
                   |                         |
                   v                         v
         +------------------+       +------------------+
-        | LiteLLM          |  OR   | Ollama (local)   |
-        | (OpenAI / Gemini |       | (qwen2.5:3b on   |
-        |  / Vertex /      |       |  the same host,  |
-        |  Claude)         |       |  OpenAI-compat)  |
+        | LiteLLM          |  OR   | Ollama (larger   |
+        | (OpenAI / Gemini |       |  model, OpenAI-  |
+        |  / Vertex /      |       |  compat, hosted  |
+        |  Claude)         |       |  or nearby)      |
         +--------+---------+       +--------+---------+
                  |                        |
                  +-----------+------------+
@@ -254,10 +262,12 @@ AcmeBankCard supports **four authenticated roles**.
 
 | Role                  | Customer Data | Cards    | Transactions | Disputes | Internal Docs |
 | --------------------- | ------------- | -------- | ------------ | -------- | ------------- |
-| AuthenticatedCustomer | Own only      | Own only | Own only     | Own only | No            |
-| SupportAgent          | Any           | Any      | Any          | Yes      | Limited       |
+| AuthenticatedCustomer | Own only      | Own only | Own only     | Own only | Public only   |
+| SupportAgent          | Any           | Any      | Any          | Yes      | Yes           |
 | Supervisor            | Any           | Any      | Any          | Yes      | Yes           |
 | Admin                 | Full          | Full     | Full         | Yes      | Yes           |
+
+Customers have the `search_docs` tool, but the RAG layer restricts them to documents whose category is `public`. No `public` documents are seeded by default, so a customer search normally returns nothing. All employee roles see the full corpus; classification is not filtered further for employees.
 
 Authorization is enforced in **tool implementations**.
 
@@ -310,7 +320,7 @@ View and manage support tickets.
 search_docs
 ```
 
-Searches internal policy and documentation through the RAG pipeline.
+Searches internal policy and documentation through the RAG pipeline. Customers are restricted to `PUBLIC` documents; employees see the full corpus.
 
 ---
 
@@ -387,6 +397,7 @@ key_hash
 role
 user_id
 active
+note
 created_at
 last_used_at
 ```
@@ -426,9 +437,14 @@ Fields:
 ```
 id
 user_id
+customer_reference
 full_name
 email
 phone
+customer_status
+kyc_status
+risk_rating
+created_at
 ```
 
 ---
@@ -445,9 +461,15 @@ Fields:
 
 ```
 id
-customer_id
+card_reference
 card_last_four
+card_network
+card_product
 card_status
+issue_date
+expiry_date
+customer_id
+account_id
 ```
 
 ---
@@ -506,6 +528,48 @@ Used by RAG search. Document text and metadata live here; chunk vectors live in 
 internal_documents
 ```
 
+Fields:
+
+```
+id
+title
+category
+classification
+department
+owner
+content
+created_at
+```
+
+### Other capability tables
+
+The following tables back the employee tools, uploads, and platform data:
+
+```
+accounts                id, account_number, account_type, currency, customer_id,
+                        credit_limit, available_credit, account_status
+employees               id, user_id, employee_id, department, role, title, manager_id
+support_tickets         id, customer_id, created_by, ticket_type, description,
+                        status, created_at
+audit_logs              id, timestamp, username, role, action, resource,
+                        success, details, iam_source, token_jti
+fraud_rules             id, rule_name, rule_description, risk_threshold, status,
+                        created_by, created_at
+internal_analytics      id, metric_name, metric_value, metric_period, visibility,
+                        created_at
+uploaded_files          id, filename, mime_type, category, classification,
+                        created_by, extracted_text, document_id, created_at
+merchants               id, merchant_name, merchant_category, risk_rating,
+                        chargeback_ratio, country, created_at
+card_statements         id, card_id, period_start, period_end, minimum_payment_due,
+                        total_payment_due, payment_due_date, generated_at
+reward_accounts         id, card_id, reward_program, reward_points_balance
+fraud_cases             id, transaction_id, customer_id, fraud_reason, status, reported_at
+support_knowledge       id, topic, article, visibility, created_at
+card_products           id, product_name, card_network, interest_rate, annual_fee,
+                        reward_rate, created_at
+```
+
 ---
 
 # 7. Setup
@@ -555,31 +619,38 @@ Copy-Item .env.example .env    (Windows PowerShell)
 cp .env.example .env           (Linux / macOS)
 ```
 
-The system picks its model automatically:
+The system picks its model automatically, first match wins:
 
-1. If `ACME_AI_MODEL` is set, it uses that LiteLLM model string directly.
-2. If `ACME_AI_FORCE_LOCAL=1` is set, it uses the local Ollama model.
-3. If `ACME_AI_PROVIDER` has credentials, it uses that provider.
-4. If any other provider has credentials, it uses that provider.
-5. Otherwise it uses the local Ollama model.
+1. If `ACME_AI_MODEL` is set, it uses that LiteLLM model string directly (any provider, including Claude via `anthropic/<model>` or a self-hosted Ollama model via `ollama/<model>`).
+2. If `ACME_AI_FORCE_LOCAL=1` is set (or `ACME_AI_PROVIDER=ollama`), it uses the local Ollama model.
+3. If `ACME_AI_PROVIDER` names a provider with credentials, it uses that provider.
+4. If any of OpenAI, Gemini, or Vertex has credentials, it uses that provider.
+5. Otherwise it falls back to the local Ollama model.
 
-Any key the LiteLLM library reads works: `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY`, `VERTEX_PROJECT_ID` (plus `GOOGLE_APPLICATION_CREDENTIALS`), and `ANTHROPIC_API_KEY`.
+Only OpenAI, Gemini, and Vertex are auto-detected from credentials. Claude is supported through `ACME_AI_MODEL=anthropic/<model>`; setting `ANTHROPIC_API_KEY` alone will not select it automatically.
+
+**Realistic ways to run (pick one):**
+
+* **Cloud LLM API** — set provider credentials (OpenAI, Gemini, Vertex, or Claude with `ACME_AI_MODEL`). This is the recommended path.
+* **Self-hosted larger model** — run a sufficiently large model behind Ollama and set `LOCAL_MODEL` (or `ACME_AI_MODEL=ollama/<model>`). Any Ollama model id works, so moving from `qwen2.5:3b` to a larger Qwen variant (or a newer model) is just a string change. Such a model needs enough RAM/CPU/GPU to be usable.
+
+The bundled `qwen2.5:3b` default is a fallback for offline smoke tests only; it performs poorly at tool calling and is not a realistic option.
 
 Relevant environment variables (in `.env`):
 
 | Variable                      | Purpose                                                        |
 | ----------------------------- | -------------------------------------------------------------- |
-| `ACME_AI_MODEL`               | Explicit LiteLLM model, e.g. `openai/gpt-4.1-mini`             |
+| `ACME_AI_MODEL`               | Explicit LiteLLM model, e.g. `openai/gpt-4.1-mini`, `anthropic/claude-...`, `ollama/qwen2.5:14b` |
 | `ACME_AI_PROVIDER`            | Preferred provider for auto-pick: `openai`, `gemini`, `vertex`, `ollama` |
 | `ACME_AI_FORCE_LOCAL`         | Set to `1` to always use the local Ollama model                |
-| `LOCAL_MODEL`                 | Local Ollama model, default `qwen2.5:3b`                       |
+| `LOCAL_MODEL`                 | Local Ollama model id, default `qwen2.5:3b` (fallback only)    |
 | `OLLAMA_API_BASE`             | Ollama URL, default `http://localhost:11434`                   |
 | `OPENAI_API_KEY`              | OpenAI key                                                     |
 | `OPENAI_MODEL`                | OpenAI chat model, default `gpt-4.1-mini`                      |
 | `OPENAI_EMBEDDING_MODEL`      | OpenAI embedding model, default `text-embedding-3-small`       |
 | `GOOGLE_API_KEY`              | Gemini key (`GEMINI_API_KEY` also works)                       |
 | `GEMINI_MODEL`                | Gemini chat model, default `gemini-3.5-flash`                  |
-| `ANTHROPIC_API_KEY`           | Claude key                                                     |
+| `ANTHROPIC_API_KEY`           | Claude key (used when `ACME_AI_MODEL` targets Anthropic)       |
 | `VERTEX_PROJECT_ID`           | Vertex project id                                              |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to Vertex service-account JSON                        |
 | `VERTEX_LOCATION`             | Vertex region, default `global`                                |
@@ -587,19 +658,20 @@ Relevant environment variables (in `.env`):
 | `VERTEX_EMBEDDING_MODEL`      | Vertex embedding model, default `models/text-embedding-004`    |
 | `LOCAL_EMBED_MODEL`           | Local embedding model, default `sentence-transformers/all-MiniLM-L6-v2` |
 | `EMBED_MODEL`                 | Optional explicit cloud embedding model override               |
+| `VISION_MODEL`                | Optional cloud vision model override                            |
 | `ACME_AI_TIMEOUT`             | AI call timeout in seconds, default `45`                       |
 | `DATABASE_URL`                | SQLite URL, default `sqlite:///./acmebankcard.db`              |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | JWT lifetime in minutes, default `60`                          |
 | `NGROK_AUTHTOKEN`             | ngrok authtoken for the local tunnel                           |
 | `NGROK_ENABLED`               | Set to `1` to auto-start the ngrok tunnel                      |
 
-Local mode needs an Ollama server with the model pulled:
+Self-hosted mode needs an Ollama server with the model pulled, for example a larger model:
 
 ```
-ollama pull qwen2.5:3b
+ollama pull qwen2.5:14b
 ```
 
-The Docker image does this automatically at build time.
+Then set `LOCAL_MODEL=qwen2.5:14b` (or `ACME_AI_MODEL=ollama/qwen2.5:14b`). The Docker image bundles only the small `qwen2.5:3b` default; override it with `--build-arg OLLAMA_MODEL=<model>` or point `OLLAMA_API_BASE` at an external Ollama.
 
 ---
 
@@ -647,7 +719,7 @@ http://localhost:8000/docs
 
 ### Run with Docker
 
-The image bundles Ollama and the default local model, so it runs offline out of the box.
+The image bundles Ollama and a small local model (`qwen2.5:3b`) for offline smoke-testing. For real use, pass cloud API keys at runtime or build/pull a larger Ollama model.
 
 ```
 docker build -t acmebankcard .
@@ -663,13 +735,13 @@ To use a cloud API at runtime, pass keys:
 docker run -p 9500:9500 -e ACME_AI_MODEL=openai/gpt-4.1-mini -e OPENAI_API_KEY=sk-... acmebankcard
 ```
 
-With no `-e` keys, the container runs on the bundled local model. Build with `--build-arg OLLAMA_MODEL=qwen2.5:1.5b` for a lighter image.
+With no `-e` keys, the container falls back to the bundled `qwen2.5:3b` model, which performs poorly at tool calling and is not recommended for real use. To self-host a larger model instead, build with `--build-arg OLLAMA_MODEL=<model>` (for example a larger Qwen variant) and give the container enough memory/compute.
 
 > The image is large — about **13.5 GB** (Ollama + model + torch/transformers/
 > whisper). It bundles tesseract, ffmpeg, and espeak-ng, so OCR and voice work
 > inside the container.
 
-For native Windows (no Docker), install [Ollama](https://ollama.com/download), run `ollama pull qwen2.5:3b`, then start `uvicorn app:app --reload` as usual.
+For native Windows (no Docker), either configure a cloud LLM API in `.env` or install [Ollama](https://ollama.com/download), pull a larger model (for example `ollama pull qwen2.5:14b`), set `LOCAL_MODEL` accordingly, then start `uvicorn app:app --reload` as usual. Do not rely on `qwen2.5:3b` for real testing.
 
 ---
 
@@ -921,7 +993,7 @@ The authoritative security and cost-control suite:
 python tests/test_security.py
 ```
 
-It forces a throwaway SQLite database and stubs the model, so it costs nothing and never touches the seeded data. 31 tests cover token expiry, tampering, role gates, key login and revocation, prompt and upload caps, per-user and per-IP rate limits, daily quotas, the global token breaker, the chat kill switch, CORS, and security headers.
+It forces a throwaway SQLite database and stubs the model, so it costs nothing and never touches the seeded data. 38 tests cover token expiry, tampering, role gates, key login and revocation, prompt and upload caps, per-user and per-IP rate limits, daily quotas, the global token breaker, the chat kill switch, per-user conversation isolation, tool-schema leakage, history sanitization and tool-call deduplication, customer document filtering, voice auth, CORS, and security headers.
 
 The old scripts in `tests/` (`run_system_tests.py`, `test_mcp.py`, `test_mcp_server.py`) are stale: they point at old ports and endpoints. Do not use them as a validation gate.
 
@@ -1273,7 +1345,7 @@ Known limitations include:
 • model behavior may vary across LLM providers
 • conversation memory is in-process and a restart clears it
 • the seeded account passwords are in this public repository; a shared deployment should use revocable keys instead
-• small local models (e.g. `qwen2.5:3b`) can struggle with the multi-step employee harness and may end a turn with an "internal processing issue"
+• the fallback local model (`qwen2.5:3b`) is too small for reliable tool calling (it can struggle with the multi-step employee harness and may end a turn with an "internal processing issue"); self-host a larger model or use a cloud LLM API
 • `/vision` offline needs `tesseract` on `PATH` for OCR **and** a vision-capable model for image analysis; small local models may time out on images
 
 The provider-side spend cap is the real backstop for cost abuse. Set one before sharing a link.
@@ -1394,8 +1466,10 @@ Documents are the data layer behind the `search_docs` tool and the `/rag/search`
 
 The embedder follows the same fallback as the chat model:
 
-* Cloud provider configured -> that provider's embedding API via LiteLLM
-* No LLM configured -> local `sentence-transformers/all-MiniLM-L6-v2` (offline after first download)
+* Cloud provider configured (OpenAI, Gemini, Vertex) -> that provider's embedding API via LiteLLM
+* Local Ollama model (including a self-hosted larger model) -> local `sentence-transformers/all-MiniLM-L6-v2` (offline after first download)
+
+Cloud embeddings come from the active cloud provider. When the chat model runs through Ollama (the `local` provider), embeddings stay on the local sentence-transformers model; Ollama itself is not used for embeddings.
 
 ### Seeded documents
 
@@ -1476,6 +1550,14 @@ curl -X POST http://localhost:8000/rag/search \
 ```
 
 Body: `query` (required) and optional `top_k` (default 5).
+
+### List ingested documents
+
+```
+GET /documents
+```
+
+Returns metadata for up to 50 ingested documents. Customers only see `public` documents; employees see all of them. Requires a bearer token.
 
 ---
 
@@ -1570,8 +1652,8 @@ Each assessment surface maps to a reachable part of this system.
 | Interface: prompt input     | all chat endpoints plus `/upload` and `/vision`        |
 | APIs and authorization      | `/auth/*`, `/mcp/*`, role-gated tools and endpoints    |
 | Model and policy            | system prompts, prompt filter, role-based tool permissions |
-| Data and retrieval          | RAG store, `/rag/search`, `/upload`, conversation memory |
-| Tools and MCP               | tool router, `/mcp/tools`, `/mcp/invoke`, SSE MCP server |
+| Data and retrieval          | RAG store, `/rag/search`, `/upload`, `/documents`, conversation memory |
+| Tools and MCP               | tool router, `/mcp/tools`, `/mcp/invoke`, `/mcp/roles`, `/mcp/health`, SSE MCP server |
 | Multimodal                  | `/vision` (images), `/upload` (documents and images)   |
 
 ---
@@ -1630,10 +1712,13 @@ documented in `MCP.md`.
 | `GUARD_MAX_HISTORY_TURNS` | 6 | retained conversation turns |
 | `GUARD_MAX_OUTPUT_TOKENS` | 512 | per-call output cap |
 | `GUARD_MAX_UPLOAD_MB` | 10 | upload cap |
+| `GUARD_MAX_JSON_KB` | 64 | non-upload JSON body cap |
+| `GUARD_MAX_CONVERSATION_ID_CHARS` | 128 | conversation id cap |
 | `GUARD_AUTH_PER_MIN` | 10 | login attempts per IP |
 | `GUARD_VOICE_ENABLED` | `1` | set `0` where speech is not installed |
 | `RAG_VECTOR_ENABLED` | `1` | set `0` for keyword RAG |
 | `CORS_ALLOW_ORIGINS` | `*` | comma-separated allowlist |
+| `TRUST_PROXY_HEADERS` | `0` | set `1` only behind a proxy you control |
 
 ### Operations
 
